@@ -1,0 +1,3 @@
+## 2026-08-30 - Deduplicate Directory Scanning in Express Backend Server
+**Learning:** When server environment resolution points `execDir` to `ROOT_DIR`, candidate directory lists like `[execDir/reports, USER_DATA_DIR/reports, ROOT_DIR/reports]` contain duplicate paths causing redundant synchronous `readdirSync` and `existsSync` disk I/O. Using `Array.from(new Set(...))` and `readdirSync(..., { withFileTypes: true })` avoids duplicate scans and eliminates invalid subpath stat lookups on files.
+**Action:** Always deduplicate candidate directory arrays and use `withFileTypes: true` when scanning folders for subdirectories.
