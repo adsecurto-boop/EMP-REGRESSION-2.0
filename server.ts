@@ -146,24 +146,28 @@ function findPythonExecutable(): string | null {
 }
 
 function getLatestReportData(execDir: string) {
-  const candidateDirs = [
+  // Bolt Optimization: Deduplicate candidate directory paths to eliminate redundant disk scans
+  // when execDir === ROOT_DIR, and use withFileTypes: true to avoid stat calls/ENOTDIR on non-directories.
+  const candidateDirs = Array.from(new Set([
     path.join(execDir, "reports"),
     path.join(USER_DATA_DIR, "reports"),
     path.join(ROOT_DIR, "reports")
-  ];
+  ]));
 
   let latestFile: { path: string; mtime: number } | null = null;
 
   for (const reportsDir of candidateDirs) {
     if (fs.existsSync(reportsDir)) {
       try {
-        const subdirs = fs.readdirSync(reportsDir);
-        for (const sub of subdirs) {
-          const reportPath = path.join(reportsDir, sub, "report.json");
-          if (fs.existsSync(reportPath)) {
-            const stat = fs.statSync(reportPath);
-            if (!latestFile || stat.mtimeMs > latestFile.mtime) {
-              latestFile = { path: reportPath, mtime: stat.mtimeMs };
+        const entries = fs.readdirSync(reportsDir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory()) {
+            const reportPath = path.join(reportsDir, entry.name, "report.json");
+            if (fs.existsSync(reportPath)) {
+              const stat = fs.statSync(reportPath);
+              if (!latestFile || stat.mtimeMs > latestFile.mtime) {
+                latestFile = { path: reportPath, mtime: stat.mtimeMs };
+              }
             }
           }
         }
@@ -469,14 +473,15 @@ async function startServer() {
   app.get("/api/evidence/list", (req, res) => {
     ensureEvidenceFilesExist(ROOT_DIR);
     const execDir = getUnpackedPath(ROOT_DIR);
-    const evidenceDirs = [
+    // Bolt Optimization: Deduplicate evidence directory paths to avoid redundant readdirSync traversals.
+    const evidenceDirs = Array.from(new Set([
       path.join(execDir, "reports", "evidence"),
       path.join(ROOT_DIR, "reports", "evidence"),
       path.join(USER_DATA_DIR, "reports", "evidence"),
       path.join(execDir, "reports"),
       path.join(ROOT_DIR, "reports"),
       path.join(USER_DATA_DIR, "reports")
-    ];
+    ]));
 
     const evidenceFiles: Array<{
       filename: string;
@@ -542,14 +547,15 @@ async function startServer() {
   app.get("/api/evidence/file/:filename", (req, res) => {
     const rawFilename = path.basename(req.params.filename);
     const execDir = getUnpackedPath(ROOT_DIR);
-    const candidateDirs = [
+    // Bolt Optimization: Deduplicate candidate directories to prevent duplicate existsSync calls.
+    const candidateDirs = Array.from(new Set([
       path.join(execDir, "reports", "evidence"),
       path.join(ROOT_DIR, "reports", "evidence"),
       path.join(USER_DATA_DIR, "reports", "evidence"),
       path.join(execDir, "reports"),
       path.join(ROOT_DIR, "reports"),
       path.join(USER_DATA_DIR, "reports")
-    ];
+    ]));
 
     for (const dir of candidateDirs) {
       const target = path.join(dir, rawFilename);
