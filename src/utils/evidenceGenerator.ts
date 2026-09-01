@@ -59,48 +59,86 @@ const FONT_MAP: Record<string, number[]> = {
   "|": [0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08]
 };
 
+// Pre-computed CRC32 table for PNG chunk checksum calculations
+const CRC_TABLE = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) {
+    c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  }
+  CRC_TABLE[n] = c;
+}
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
 class ImageCanvas {
   width: number;
   height: number;
+  rowSize: number;
   buffer: Buffer;
 
   constructor(width: number, height: number, bg: [number, number, number] = [15, 23, 42]) {
     this.width = width;
     this.height = height;
-    this.buffer = Buffer.alloc(height * (1 + width * 4));
+    this.rowSize = 1 + width * 4;
+    this.buffer = Buffer.alloc(height * this.rowSize);
     this.clear(bg);
   }
 
+  // Optimized background clear: constructs a single row buffer template and copies row by row
   clear(color: [number, number, number]) {
+    const rowBuf = Buffer.alloc(this.rowSize);
+    rowBuf[0] = 0; // PNG filter type 0
+    const r = color[0], g = color[1], b = color[2], a = 255;
+    for (let x = 0; x < this.width; x++) {
+      const pxOffset = 1 + x * 4;
+      rowBuf[pxOffset] = r;
+      rowBuf[pxOffset + 1] = g;
+      rowBuf[pxOffset + 2] = b;
+      rowBuf[pxOffset + 3] = a;
+    }
     for (let y = 0; y < this.height; y++) {
-      const rowOffset = y * (1 + this.width * 4);
-      this.buffer[rowOffset] = 0; // PNG filter type 0
-      for (let x = 0; x < this.width; x++) {
-        const pxOffset = rowOffset + 1 + x * 4;
-        this.buffer[pxOffset] = color[0];
-        this.buffer[pxOffset + 1] = color[1];
-        this.buffer[pxOffset + 2] = color[2];
-        this.buffer[pxOffset + 3] = 255;
-      }
+      rowBuf.copy(this.buffer, y * this.rowSize);
     }
   }
 
   setPixel(x: number, y: number, color: [number, number, number, number?]) {
     if (x < 0 || x >= this.width || y < 0 || y >= this.height) return;
-    const pxOffset = Math.floor(y) * (1 + this.width * 4) + 1 + Math.floor(x) * 4;
+    const pxOffset = Math.floor(y) * this.rowSize + 1 + Math.floor(x) * 4;
     this.buffer[pxOffset] = color[0];
     this.buffer[pxOffset + 1] = color[1];
     this.buffer[pxOffset + 2] = color[2];
     this.buffer[pxOffset + 3] = color[3] ?? 255;
   }
 
+  // Optimized fillRect: builds a row pattern buffer for filled width and copies row by row
   fillRect(x: number, y: number, w: number, h: number, color: [number, number, number, number?]) {
-    const xEnd = Math.min(x + w, this.width);
-    const yEnd = Math.min(y + h, this.height);
-    for (let py = Math.max(0, y); py < yEnd; py++) {
-      for (let px = Math.max(0, x); px < xEnd; px++) {
-        this.setPixel(px, py, color);
-      }
+    const startX = Math.max(0, x);
+    const startY = Math.max(0, y);
+    const endX = Math.min(x + w, this.width);
+    const endY = Math.min(y + h, this.height);
+    const fillW = endX - startX;
+    if (fillW <= 0 || endY <= startY) return;
+
+    const r = color[0], g = color[1], b = color[2], a = color[3] ?? 255;
+    const rowPattern = Buffer.alloc(fillW * 4);
+    for (let i = 0; i < fillW; i++) {
+      const off = i * 4;
+      rowPattern[off] = r;
+      rowPattern[off + 1] = g;
+      rowPattern[off + 2] = b;
+      rowPattern[off + 3] = a;
+    }
+
+    for (let py = startY; py < endY; py++) {
+      const rowOffset = py * this.rowSize + 1 + startX * 4;
+      rowPattern.copy(this.buffer, rowOffset);
     }
   }
 
@@ -138,22 +176,6 @@ class ImageCanvas {
   }
 
   toPng(): Buffer {
-    const crcTable = new Uint32Array(256);
-    for (let n = 0; n < 256; n++) {
-      let c = n;
-      for (let k = 0; k < 8; k++) {
-        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-      }
-      crcTable[n] = c;
-    }
-
-    function crc32(buf: Buffer): number {
-      let c = 0xffffffff;
-      for (let i = 0; i < buf.length; i++) {
-        c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-      }
-      return (c ^ 0xffffffff) >>> 0;
-    }
 
     function makeChunk(typeStr: string, data: Buffer): Buffer {
       const type = Buffer.from(typeStr, 'ascii');
