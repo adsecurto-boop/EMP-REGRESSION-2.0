@@ -100,30 +100,47 @@ export const EvidenceGallery: React.FC<EvidenceGalleryProps> = ({
     fetchEvidenceFiles();
   }, []);
 
-  // Filter evidence files
-  const filteredFiles = useMemo(() => {
-    return evidenceFiles.filter((item) => {
+  // ⚡ Bolt Optimization: Pre-compute derived metadata (isEV, isImg, isReport, fileUrl) for each evidence item
+  // to avoid O(N) string parsing and repeated regular expressions during filtering and rendering loops.
+  const processedFiles = useMemo(() => {
+    return evidenceFiles.map((item) => {
+      const fnLower = item.filename.toLowerCase();
       const isEV = item.evidenceId === 'EV-013' || item.filename.includes('EV-013') || item.filename.includes('PROOF');
-      const isImg = item.type === 'screenshot_proof' || item.filename.toLowerCase().endsWith('.png') || item.filename.toLowerCase().endsWith('.jpg');
-      const isReport = item.type === 'html_report' || item.type === 'json_report' || item.filename.endsWith('.html') || item.filename.endsWith('.json');
+      const isImg = item.type === 'screenshot_proof' || fnLower.endsWith('.png') || fnLower.endsWith('.jpg');
+      const isReport = item.type === 'html_report' || item.type === 'json_report' || fnLower.endsWith('.html') || fnLower.endsWith('.json');
+      const fileUrl = `/api/evidence/file/${encodeURIComponent(item.filename)}`;
 
-      if (selectedFilter === 'EV013' && !isEV) return false;
-      if (selectedFilter === 'SCREENSHOTS' && !isImg) return false;
-      if (selectedFilter === 'REPORTS' && !isReport) return false;
+      return {
+        ...item,
+        isEV,
+        isImg,
+        isReport,
+        fileUrl,
+        fnLower
+      };
+    });
+  }, [evidenceFiles]);
 
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchesName = item.filename.toLowerCase().includes(q);
+  // Filter processed evidence files
+  const filteredFiles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return processedFiles.filter((item) => {
+      if (selectedFilter === 'EV013' && !item.isEV) return false;
+      if (selectedFilter === 'SCREENSHOTS' && !item.isImg) return false;
+      if (selectedFilter === 'REPORTS' && !item.isReport) return false;
+
+      if (q) {
+        const matchesName = item.fnLower.includes(q);
         const matchesId = item.evidenceId?.toLowerCase().includes(q);
         return matchesName || matchesId;
       }
       return true;
     });
-  }, [evidenceFiles, selectedFilter, searchQuery]);
+  }, [processedFiles, selectedFilter, searchQuery]);
 
   const ev013Count = useMemo(() => {
-    return evidenceFiles.filter(f => f.filename.includes('EV-013') || f.filename.includes('PROOF') || f.evidenceId === 'EV-013').length;
-  }, [evidenceFiles]);
+    return processedFiles.filter(f => f.isEV).length;
+  }, [processedFiles]);
 
   const handleCopyPath = (filename: string) => {
     const fullPath = `reports/evidence/${filename}`;
@@ -301,9 +318,9 @@ export const EvidenceGallery: React.FC<EvidenceGalleryProps> = ({
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-4">
           {filteredFiles.map((file, idx) => {
-            const isImage = file.filename.toLowerCase().endsWith('.png') || file.filename.toLowerCase().endsWith('.jpg');
-            const fileUrl = `/api/evidence/file/${encodeURIComponent(file.filename)}`;
-            const isEV013 = file.filename.includes('EV-013') || file.filename.includes('PROOF') || file.evidenceId === 'EV-013';
+            const isImage = file.isImg;
+            const fileUrl = file.fileUrl;
+            const isEV013 = file.isEV;
 
             return (
               <div
