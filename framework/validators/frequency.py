@@ -23,6 +23,10 @@ from framework.shared.models import (
 
 __all__ = ["ScreenshotFrequencyValidator", "ScreenshotCadenceValidator"]
 
+# Bolt Optimization: Pre-compile regex pattern at module scope to avoid re-compilation
+# and eliminate redundant regex lookups per screenshot title parsing.
+_TS_PATTERN = re.compile(r"(\d{4}-)?(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})")
+
 
 class ScreenshotFrequencyValidator:
     """Measures timestamp delta drift across L2 local storage and L4 UI rendering."""
@@ -32,13 +36,15 @@ class ScreenshotFrequencyValidator:
 
     @staticmethod
     def parse_ui_timestamp(sc_title: str) -> datetime:
-        match = re.search(r"(\d{4}-)?(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})", sc_title)
+        match = _TS_PATTERN.search(sc_title)
         if not match:
             raise ValueError(f"Unable to parse timestamp from screenshot title: {sc_title}")
 
-        raw_ts = match.group(0)
-        if not re.match(r"^\d{4}", raw_ts):
-            raw_ts = f"{datetime.now().year}-{raw_ts.lstrip('-')}"
+        year_part, dt_part = match.groups()
+        if year_part:
+            raw_ts = match.group(0)
+        else:
+            raw_ts = f"{datetime.now().year}-{dt_part}"
 
         return datetime.strptime(raw_ts, "%Y-%m-%d %H:%M:%S")
 
