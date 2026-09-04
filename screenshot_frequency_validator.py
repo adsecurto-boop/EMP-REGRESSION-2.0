@@ -9,6 +9,10 @@ import re
 from datetime import datetime
 from typing import List, Dict, Any, Tuple
 
+# Bolt Optimization: Pre-compile regex pattern at module scope to avoid re-compilation
+# and eliminate redundant regex lookups per screenshot title parsing.
+_TS_PATTERN = re.compile(r"(\d{4}-)?(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})")
+
 
 class ScreenshotFrequencyValidator:
     def __init__(self, tolerance_seconds: int = 15):
@@ -22,15 +26,16 @@ class ScreenshotFrequencyValidator:
         """
         Extracts datetime from screenshot titles (e.g., '2026-08-15 18:00:31-sc0' or '-08-15 18:00:31-sc0').
         """
-        match = re.search(r"(\d{4}-)?(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})", sc_title)
+        match = _TS_PATTERN.search(sc_title)
         if not match:
             raise ValueError(f"Unable to parse timestamp from screenshot title: {sc_title}")
-        
-        raw_ts = match.group(0)
-        # Prefix default year if truncated
-        if not re.match(r"^\d{4}", raw_ts):
-            raw_ts = f"{datetime.now().year}-{raw_ts.lstrip('-')}"
-            
+
+        year_part, dt_part = match.groups()
+        if year_part:
+            raw_ts = match.group(0)
+        else:
+            raw_ts = f"{datetime.now().year}-{dt_part}"
+
         return datetime.strptime(raw_ts, "%Y-%m-%d %H:%M:%S")
 
     def validate_cadence(
